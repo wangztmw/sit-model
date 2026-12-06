@@ -1,0 +1,26 @@
+{
+  "name": "sit",
+  "version": "0.1.0",
+  "description": "State · Invariants · Transitions — a control model for code",
+  "type": "module",
+  "bin": {
+    "sit": "./sit/cli.mjs"
+  },
+  "scripts": {
+    "check": "node sit/cli.mjs check",
+    "status": "node sit/cli.mjs status",
+    "model": "node sit/cli.mjs model",
+    "test": "node --test test/sit.test.mjs",
+    "audit": "node sit/cli.mjs audit"
+  },
+  "keywords": [
+    "invariants",
+    "cybernetics",
+    "codebase-model",
+    "agents"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
+}

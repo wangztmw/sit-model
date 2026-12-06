@@ -1,0 +1,99 @@
+# model/sit.self.yaml — 自举：用 SIT 描述 SIT 自己。
+# 一个框架如果无法描述自身，它就还没有成为它自己声称的东西。
+meta:
+  name: sit-self
+  version: 1
+  purpose: 证明"模型可被模型控制"——validateModel 用同一套元不变量检验所有模型，包括它自己。
+  observer: 框架维护者 / 任何想扩展 SIT 的 Agent
+
+entities:
+  - id: model-validator
+    layer: tool
+    files:
+      - sit/model.mjs
+
+    state:
+      - name: errors
+        type: "string[]"
+        note: "元不变量被违反时的证据列表"
+      - name: model
+        type: object
+        note: "被检验的模型（未经信任的输入）"
+
+    invariants:
+      - id: INV-META-REQUIRED
+        kind: fn
+        statement: "缺少 meta.name/purpose/observer 的模型必须被拒绝（无目的的模型会退化为百科）"
+        constrains: [model, errors]
+        ops:
+          - given: 'const bad = { entities: [{ id: "x", layer: "tool", files: ["a.js"], state: [{ name: "s", type: "any" }] }] };'
+            expect: 'validateModel(bad).length > 0'
+          - given: 'const good = { meta: { name: "m", purpose: "p", observer: "o" }, entities: [{ id: "x", layer: "tool", files: ["a.js"], state: [{ name: "s", type: "any" }], invariants: [{ id: "I", kind: "fn", statement: "s", ops: [{ given: "1", expect: "true" }] }], transitions: [{ id: "T", fn: "f", pre: ["p"], effects: ["e"] }] }] };'
+            expect: 'validateModel(good).length === 0'
+
+      - id: INV-EXECUTABLE-OR-REJECTED
+        kind: fn
+        statement: "不变量 ops 为空时模型必须报错——不可执行的不变量等于注释"
+        constrains: [errors]
+        ops:
+          - given: 'const m = { meta: { name: "m", purpose: "p", observer: "o" }, entities: [{ id: "x", layer: "tool", files: ["a.js"], state: [{ name: "s", type: "any" }], invariants: [{ id: "I", kind: "fn", statement: "s", ops: [] }] }] };'
+            expect: 'validateModel(m).some((e) => e.includes("不可执行的不变量等于注释"))'
+
+      - id: INV-BOUND-TO-CODE
+        kind: fn
+        statement: "实体必须绑定真实文件，否则模型与代码必然漂移"
+        constrains: [errors]
+        ops:
+          - given: 'const m = { meta: { name: "m", purpose: "p", observer: "o" }, entities: [{ id: "x", layer: "tool", state: [{ name: "s", type: "any" }] }] };'
+            expect: 'validateModel(m).some((e) => e.includes("必须绑定真实代码"))'
+
+      - id: INV-ID-UNIQUE
+        kind: fn
+        statement: "不变量 id 全局唯一（跨实体），否则 diff 无法精确指认威胁"
+        constrains: [errors]
+        ops:
+          - given: 'const inv = (id) => ({ id, kind: "fn", statement: "s", ops: [{ given: "1", expect: "true" }] }); const m = { meta: { name: "m", purpose: "p", observer: "o" }, entities: [{ id: "a", layer: "tool", files: ["x.js"], state: [{ name: "s", type: "any" }], invariants: [inv("DUP")] }, { id: "b", layer: "tool", files: ["y.js"], state: [{ name: "s", type: "any" }], invariants: [inv("DUP")] }] };'
+            expect: 'validateModel(m).some((e) => e.includes("不变量 id 重复"))'
+
+    transitions:
+      - id: model.validate
+        fn: validateModel
+        pre: ["model 是对象"]
+        effects: ["返回 string[] errors", "不改动入参"]
+        covers: [errors, model]
+        guards: [INV-META-REQUIRED, INV-EXECUTABLE-OR-REJECTED, INV-BOUND-TO-CODE, INV-ID-UNIQUE]
+
+  - id: invariant-runner
+    layer: tool
+    files:
+      - sit/check.mjs
+
+    state:
+      - name: results
+        type: "Result[]"
+        note: "每个不变量一条记录，含逐条断言的成败"
+
+    invariants:
+      - id: INV-OP-ISOLATION
+        kind: fn
+        statement: "单条断言抛异常不得污染其他断言：失败的隔离在引擎层，而不在模型作者层"
+        constrains: [results]
+        ops:
+          - given: 'const m = { meta: { name: "m" }, entities: [{ id: "e", layer: "tool", files: ["fixtures/cart.js"], invariants: [{ id: "X", kind: "fn", statement: "s", ops: [{ given: "throw new Error(\"boom\")", expect: "true" }, { given: "const c = createCart();", expect: "total(c) === 0" }] }] }] }; const r = await runChecks([m]);'
+            expect: 'r[0].ops.length === 2 && r[0].ops[0].ok === false && r[0].ops[1].ok === true'
+
+      - id: INV-NO-VACUOUS-PASS
+        kind: fn
+        statement: "没有断言的检查不得计为通过（否则模型会伪造绿色）"
+        constrains: [results]
+        ops:
+          - given: 'const m = { meta: { name: "m" }, entities: [{ id: "e", layer: "tool", files: ["fixtures/cart.js"], invariants: [] }] }; const r = await runChecks([m]); const s = summarize(r);'
+            expect: 'r.length === 0 && s.total === 0 && s.passed === 0'
+
+    transitions:
+      - id: check.run
+        fn: runChecks
+        pre: ["模型已通过 validateModel"]
+        effects: ["每条断言产生一条记录", "异常被降级为失败而非崩溃"]
+        covers: [results]
+        guards: [INV-OP-ISOLATION, INV-NO-VACUOUS-PASS]

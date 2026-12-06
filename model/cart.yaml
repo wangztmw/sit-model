@@ -1,0 +1,69 @@
+# model/cart.yaml — 被控对象（plant）。
+# 目标不是"描述购物车"，而是"让购物车可验证、可控制"。
+meta:
+  name: cart
+  version: 1
+  purpose: 演示"代码偏离模型"会被立即发现：模型的 effects 声明与不变量的实际断言不一致时，工具变红。
+  observer: 开发者 / 编码 Agent
+
+entities:
+  - id: cart
+    layer: domain
+    files:
+      - fixtures/cart.js
+
+    state:
+      - name: items
+        type: "Line[]"
+        note: "每一行 {sku, priceCents, qty}"
+      - name: totalCents
+        type: number
+        note: "整数分，避免浮点"
+
+    invariants:
+      - id: INV-CART-TOTAL
+        kind: fn
+        statement: "total(cart) 恒等于 Σ(priceCents × qty)"
+        constrains: [items, totalCents]
+        ops:
+          - given: 'const c = createCart(); add(c, { sku: "a", priceCents: 500, qty: 2 });'
+            expect: 'total(c) === 1000'
+          - given: 'const c = createCart(); add(c, { sku: "a", priceCents: 500, qty: 2 }); add(c, { sku: "b", priceCents: 300, qty: 1 }); remove(c, "a");'
+            expect: 'total(c) === 300'
+
+      - id: INV-CART-QTY-POS
+        kind: fn
+        statement: "任何行的 qty 必须 > 0（数量不可为非正）"
+        constrains: [items]
+        ops:
+          - given: 'const c = createCart(); add(c, { sku: "a", priceCents: 100, qty: 1 }); setQty(c, "a", 0);'
+            expect: 'c.items.every((l) => l.qty > 0)'
+
+      - id: INV-CART-PURE
+        kind: static
+        statement: "domain 层不得有 IO 副作用：不允许 console / require / process.env"
+        ops:
+          - file: fixtures/cart.js
+            mustNotMatch: 'console\.log|require\(|process\.env'
+
+    transitions:
+      - id: cart.add
+        fn: add
+        pre: ["item.qty > 0", "item.priceCents >= 0", "sku 不重复"]
+        effects: ["items 增加一行", "totalCents += priceCents × qty"]
+        covers: [items, totalCents]
+        guards: [INV-CART-TOTAL]
+
+      - id: cart.remove
+        fn: remove
+        pre: ["sku 存在"]
+        effects: ["items 移除对应行", "totalCents 重算以保持 INV-CART-TOTAL"]
+        covers: [items, totalCents]
+        guards: [INV-CART-TOTAL]
+
+      - id: cart.setQty
+        fn: setQty
+        pre: ["line 存在", "qty > 0"]
+        effects: ["line.qty 更新", "totalCents 重算"]
+        covers: [items, totalCents]
+        guards: [INV-CART-QTY-POS]
